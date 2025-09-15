@@ -1,5 +1,4 @@
 
-
 /**
  * Template Scanner Configuration.
  * 
