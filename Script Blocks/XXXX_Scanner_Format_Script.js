@@ -1,3 +1,4 @@
+
 /**
  * XXXX Scanner Configuration （Version 1.1.1）
  * 
@@ -10,6 +11,8 @@
  * -------------------------------------------------------------------
  * 2025-11-28   Zeng Wei        v1.1.0      Add supplier label support
  * 2026-01-19   Zeng Wei        v1.1.1      Add duplicated label alert to support non-continuous scan
+ * 2026-08-26   Zeng Wei        v1.1.2      Add Serial number parse for supplier label
+ * 2026-09-04   Zeng Wei        v1.1.3      Remove NULL character from some special supplier label
  * 
  * Last Modified: 2026-01-19 by Zeng Wei
  */
@@ -59,6 +62,8 @@ function onResult(decodeResults, readerProperties, output) {
 
     // replace the newline between part number/name with a bar "|"
     rawResults = rawResults.replace(/\r?\n/g, "|");
+    // replace unvisible characters
+	rawResults = rawResults.replace(/\\0000[0-9a-fA-F]{2}/g, "");
 
     // split the string into an array by the bar symbol
     var inputList = rawResults.split("|");
@@ -78,13 +83,15 @@ function onResult(decodeResults, readerProperties, output) {
     }
     
     // remove whitespace, comma, ampersand, and newline characters from each field
-    for (var i = 0; i < inputList.length; i++) {
-        _string = inputList[i];
+    
+    for (var i = 0; i < inputList.length; i++) { 
+        _string = inputList[i]; 
+        _string = _string.replace(/[\x00-\x1F]/g, "");
+        // Clear \0000xx in some special lable
+        _string = _string.replace(/\\0000[0-9a-fA-F]{2}/g, "");
         _string = _string.replace(/\s/g, "");
-        _string = _string.replace(/\\000026/g, "");
-        _string = _string.replace(/\n/g, "");
-        _string = _string.replace(",", "")
-        inputList[i] = _string;
+        _string = _string.replace(",", "");
+        inputList[i] = _string; 
     }
     
     // create a month name -> number conversion dictionary
@@ -142,7 +149,10 @@ function onResult(decodeResults, readerProperties, output) {
         outputString += ","  + String(inputList[3]);
 
         // LotNumber:
-        outputString += ","  + String(inputList[2]);
+        // outputString += ","  + String(inputList[2]);
+
+        // LotNumber:SerialNumber
+        outputString += ","  + String(inputList[2]) + ":" + String(inputList[4]);
 
         // DieNumber: (Filled by dummy space)
         outputString += ", " ;
