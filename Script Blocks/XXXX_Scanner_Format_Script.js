@@ -1,6 +1,5 @@
-
 /**
- * XXXX Scanner Configuration （Version 1.1.1）
+ * XXXX Scanner Configuration （Version 1.2.0）
  * 
  * Description: 
  * This is the configuration file for the XXXX Scanner.
@@ -13,8 +12,9 @@
  * 2026-01-19   Zeng Wei        v1.1.1      Add duplicated label alert to support non-continuous scan
  * 2026-08-26   Zeng Wei        v1.1.2      Add Serial number parse for supplier label
  * 2026-09-04   Zeng Wei        v1.1.3      Remove NULL character from some special supplier label
+ * 2026-10-13   Zeng Wei        v1.2.0      Support multi-line reuse via line code scanning
  * 
- * Last Modified: 2026-01-19 by Zeng Wei
+ * Last Modified: 2026-10-13 by Zeng Wei
  */
 
 // -- label origin type flag (set to either SUPPLIER or INHOUSE)
@@ -22,8 +22,18 @@ var labelOriginType = "INHOUSE"
 var previousScanStore = [""];
 
 // ============================= Workstation Config =============================
-var processFullName = "4361-AP5-WP-CASE-MC"; // ####-AAA-aaaaaaaaa (Linecode-Line-Title), match Database
-var scanIPAddress = "192.168.1.139";
+// Line code QR format: LINE:<processFullName>:<scanIPAddress>
+// Example:
+//   LINE:4361-AP5-WP-CASE-MC:192.168.1.139
+//   LINE:4362-AP5-WP-CASE-MC:192.168.1.140
+//   LINE:4363-AP5-WP-CASE-MC:192.168.1.141
+//
+// The scanner must scan a Line Code QR first, then scan material labels.
+// If no line code has been scanned, material labels will be rejected.
+
+// Current line configuration (null = no line selected yet)
+var currentLineProcessFullName = null;
+var currentLineScanIPAddress = null;
 
 // =========================== Supplier Config Related ==========================
 var supplierTag = "SUPPLIER";
@@ -47,7 +57,47 @@ function onResult(decodeResults, readerProperties, output) {
 
     // results decoded successfully; save the raw results
     var rawResults = decodeResults[0].content;
+    var trimmedResult = rawResults.trim();
 
+    // ============================= Line Code Handling =============================
+    // Line code QR starts with "LINE:" and contains 3 colon-separated parts:
+    //   LINE:<processFullName>:<scanIPAddress>
+    if (trimmedResult.indexOf("LINE:") === 0) {
+        var lineCodeParts = trimmedResult.split(":");
+        if
+        (
+            lineCodeParts.length === 3
+            && lineCodeParts[0] === "LINE"
+            && lineCodeParts[1]
+            && lineCodeParts[2]
+        )
+        {
+            // valid line code; update current line configuration
+            currentLineProcessFullName = lineCodeParts[1];
+            currentLineScanIPAddress = lineCodeParts[2];
+            output.OLED = "Line set: " + currentLineProcessFullName.split("-")[0];
+            output.content = "";
+        }
+        else
+        {
+            // malformed line code
+            dmccCommand("OUTPUT.DATAVALID-FAIL");
+            output.OLED = "Invalid Line Code";
+            output.content = "";
+        }
+        return;
+    }
+
+    // ============================= Line Selected Guard =============================
+    // reject material labels if no line code has been scanned
+    if (currentLineProcessFullName === null || currentLineScanIPAddress === null) {
+        dmccCommand("OUTPUT.DATAVALID-FAIL");
+        output.OLED = "Scan Line Code First!";
+        output.content = "";
+        return;
+    }
+
+    // ============================= Material Label Handling =============================
     // perform result pre-processing
     // check the code output against the previously scanned code(s)
     if (isStringInArray(previousScanStore, rawResults)) {
@@ -63,7 +113,7 @@ function onResult(decodeResults, readerProperties, output) {
     // replace the newline between part number/name with a bar "|"
     rawResults = rawResults.replace(/\r?\n/g, "|");
     // replace unvisible characters
-	rawResults = rawResults.replace(/\\0000[0-9a-fA-F]{2}/g, "");
+    rawResults = rawResults.replace(/\\0000[0-9a-fA-F]{2}/g, "");
 
     // split the string into an array by the bar symbol
     var inputList = rawResults.split("|");
@@ -83,7 +133,6 @@ function onResult(decodeResults, readerProperties, output) {
     }
     
     // remove whitespace, comma, ampersand, and newline characters from each field
-    
     for (var i = 0; i < inputList.length; i++) { 
         _string = inputList[i]; 
         _string = _string.replace(/[\x00-\x1F]/g, "");
@@ -128,10 +177,8 @@ function onResult(decodeResults, readerProperties, output) {
     // add the Scan date/time to the output
     var outputString = formattedDate;
     
-    // add the IP address of the scanner to the output
-    // REPLACE ME -- BUT DON'T COMMIT TO GITHUB!
-    // CONFIGURE THIS ON THE INDIVIDUAL SCANNER
-    outputString += "," + scanIPAddress;
+    // add the IP address of the current line to the output
+    outputString += "," + currentLineScanIPAddress;
     
     // Complete Supplier  Infor.
     if (labelOriginType == supplierTag) {
@@ -147,9 +194,6 @@ function onResult(decodeResults, readerProperties, output) {
 
         // Quantity:
         outputString += ","  + String(inputList[3]);
-
-        // LotNumber:
-        // outputString += ","  + String(inputList[2]);
 
         // LotNumber:SerialNumber
         outputString += ","  + String(inputList[2]) + ":" + String(inputList[4]);
@@ -177,27 +221,28 @@ function onResult(decodeResults, readerProperties, output) {
     outputString += "\n"
 
     // send pre-processed output the output module and show a message on the screen
-    output.content = processFullName + "," + outputString;
+    output.content = currentLineProcessFullName + "," + outputString;
 
     // logic to parse out oled display on scanner
+    var lineCodeDisplay = currentLineProcessFullName.split("-")[0];
     var oledParse = rawResults.split("|")
     var oledProcess = oledParse[0].split("-")
     if (labelOriginType == supplierTag) {
-        output.OLED = labelOriginType + " JBK/Lot# " + oledParse[2] + " Valid Scan";
+        output.OLED = "[" + lineCodeDisplay + "] " + labelOriginType + " JBK/Lot# " + oledParse[2] + " Valid Scan";
     }
     else
     {
         if (oledProcess.length == 5) {
             var oledDisplay = oledProcess[2] + "-" + oledProcess[3] + "-" + oledProcess[4] + " JBK/Lot# " + oledParse[3] + " Valid Scan";
-            output.OLED = oledDisplay;
+            output.OLED = "[" + lineCodeDisplay + "] " + oledDisplay;
         }
         else if (oledProcess.length == 4) {
             var oledDisplay = oledProcess[2] + "-" + oledProcess[3] + " JBK/Lot# " + oledParse[3] + " Valid Scan";
-            output.OLED = oledDisplay;
+            output.OLED = "[" + lineCodeDisplay + "] " + oledDisplay;
         }
         else {
             var oledDisplay = oledProcess[2] + " JBK/Lot# " + oledParse[3] + " Valid Scan";
-            output.OLED = oledDisplay;
+            output.OLED = "[" + lineCodeDisplay + "] " + oledDisplay;
         }
     }
 }
@@ -237,8 +282,7 @@ function duplicateScanError(output) {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         onResult: onResult,
-        labelOriginType: labelOriginType,
-        processFullName: processFullName
+        labelOriginType: labelOriginType
     };
 }
 */
